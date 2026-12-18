@@ -45,7 +45,7 @@ Open the mobile app in Expo Go or press `w` for web. For a physical phone, keep 
 
 Use the existing superadmin account. If setting up a brand-new database, run `php artisan db:seed` and `php artisan motocare:create-super-admin` in the API folder. That command asks for a password; no shared credentials are shipped. Create branch admin accounts from **Admin cabang** in the superadmin dashboard. Register customer accounts in the mobile app.
 
-Use **Cabang** to create/activate a branch. The URL slug is generated automatically; optional contact and location fields may be left empty. Then create a service category and service and configure that service under **Layanan cabang**, create a mechanic, and add future **Slot booking**. These values become available in the customer app. Optional `DemoSeeder` is for a separate development database and does not create login credentials.
+Use **Cabang** to create/activate a branch. The URL slug is generated automatically; optional contact and location fields may be left empty. Then create a service category and service and configure that service under **Layanan cabang** (selecting a branch immediately loads its services), create a mechanic, and add future **Slot booking**. These values become available in the customer app. Optional `DemoSeeder` is for a separate development database and does not create login credentials.
 
 For four sample branches (Depok, Jakarta Selatan, Bogor, Bekasi) in the configured local development database, run:
 

@@ -95,7 +95,7 @@
     location.hash=next;document.body.classList.remove('menu-open');
     document.querySelectorAll('[data-section]').forEach(b=>b.classList.toggle('active',b.dataset.section===section));
     const def=definitions[section];$('#breadcrumb-title').textContent=def?.title??(section==='reports'?'Laporan':'Ringkasan');$('#page-title').textContent=def?.title??(section==='reports'?'Laporan operasional':'Ringkasan operasional');$('#page-description').textContent=def?.description??'Lihat aktivitas bengkel dan perkembangan operasional Anda.';$('#page-eyebrow').textContent=section==='overview'?'WORKSHOP AT A GLANCE':section==='reports'?'INSIGHTS & REPORTS':'WORKSHOP MANAGEMENT';
-    drawFilters();if(saved?.drafts)$('#filters').querySelectorAll('input,select').forEach(el=>{if(el.name in saved.drafts)el.value=saved.drafts[el.name];});load();
+    drawFilters();if(saved?.drafts)$('#filters').querySelectorAll('input,select').forEach(el=>{if(el.name in saved.drafts&&!(section==='branch-services'&&el.name==='branch_id'))el.value=saved.drafts[el.name];});load();
   }
   function drawFilters(){
     const serviceBranches=branches.filter(b=>b.status);
@@ -108,7 +108,7 @@
     if((superAdmin()&&['overview','reports','bookings','mechanics','booking-slots','inventories'].includes(section))||section==='branch-services')out+=`<label>Cabang<select name="branch_id">${section==='branch-services'?'':'<option value="">Seluruh cabang</option>'}${opts(section==='branch-services'?serviceBranches:branches,filters.branch_id)}</select></label>`;
     if(section==='bookings')out+=`<label>Status<select name="status"><option value="">Semua status</option>${['pending','confirmed','waiting','in_progress','completed','cancelled'].map(s=>`<option value="${s}" ${filters.status===s?'selected':''}>${statusNames[s]}</option>`).join('')}</select></label>`;
     if(section==='customers')out+=inputField('q','Cari pelanggan','search',filters.q,'placeholder="Nama pelanggan"');
-    if(out)out+='<button class="secondary" data-action="filter">Terapkan</button>';
+    if(out&&section!=='branch-services')out+='<button class="secondary" data-action="filter">Terapkan</button>';
     if(definitions[section]?.create)out+=`<button class="primary" data-action="create">+ &nbsp;${esc(definitions[section].create)}</button>`;
     $('#filters').innerHTML=out;
     if(section==='branch-services'&&!filters.branch_id){filters.branch_id=String(branches[0]?.id??'');const select=$('#filters [name=branch_id]');if(select)select.value=filters.branch_id;}
@@ -175,7 +175,7 @@
     },editing?'Simpan perubahan':'Tambah data');
   }
   async function configureBranchService(r){
-    const b=filters.branch_id;
+    const b=r?.branch_id??filters.branch_id;
     if(!b)throw Error('Tambahkan atau aktifkan cabang melalui menu Cabang terlebih dahulu.');
     const services=await all('/services');
     if(!services.length)throw Error('Belum ada layanan aktif. Tambahkan kategori dan layanan melalui menu Katalog layanan terlebih dahulu.');
@@ -235,6 +235,7 @@
   }
   $('#login-form').addEventListener('submit',async e=>{e.preventDefault();const button=e.target.querySelector('button');button.disabled=true;$('#login-error').textContent='';try{const body=Object.fromEntries(new FormData(e.target));const result=await api('/auth/login',{method:'POST',body:{...body,device_name:'MotoCare Operations'},auth:false});token=result.token;sessionStorage.setItem('motocare-ops-token',token);await enter();e.target.reset();}catch(err){$('#login-error').textContent=err.message;}finally{button.disabled=false;}});
   $('#logout').addEventListener('click',async()=>{const b=$('#logout');b.disabled=true;try{await api('/auth/logout',{method:'POST'});clearSession();}catch(e){message(e.message);}finally{b.disabled=false;}});
+  $('#filters').addEventListener('change',e=>{if(section==='branch-services'&&e.target.name==='branch_id'){filters.branch_id=e.target.value;page=1;load();}});
   $('#refresh').addEventListener('click',()=>load({force:true}));$('#modal-close').addEventListener('click',()=>$('#modal').close());$('#menu-toggle').addEventListener('click',()=>document.body.classList.toggle('menu-open'));
   document.addEventListener('click',e=>{const nav=e.target.closest('[data-section]');if(nav){navigate(nav.dataset.section);return;}const target=e.target.closest('[data-action]');if(target){action(target.dataset.action,target.dataset.id).catch(e=>message(e.message));}});
   window.addEventListener('hashchange',()=>{const next=location.hash.slice(1);if(next!==section)navigate(next);});

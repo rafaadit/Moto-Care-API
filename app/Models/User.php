@@ -16,7 +16,7 @@ class User extends Authenticatable
 
     protected $attributes = ['status' => true];
     protected $guard_name = 'web';
-    protected $fillable = ['name', 'email', 'phone', 'password', 'gender', 'birth_date', 'avatar'];
+    protected $fillable = ['name', 'email', 'phone', 'password', 'gender', 'birth_date', 'avatar', 'default_branch_id'];
     protected $hidden = ['password', 'remember_token'];
 
     protected function casts(): array

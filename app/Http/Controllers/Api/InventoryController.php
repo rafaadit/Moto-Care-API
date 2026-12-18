@@ -8,7 +8,7 @@ use Illuminate\Validation\Rule;
 
 class InventoryController extends ApiController
 {
-    public function parts(Request $r) { return $this->ok(Sparepart::where('is_active',true)->paginate($this->perPage($r))); }
+    public function parts(Request $r) { return $this->ok(Sparepart::query()->when(!$r->user()->hasRole('super-admin'),fn($q)=>$q->where('is_active',true))->paginate($this->perPage($r))); }
     public function createPart(Request $r) {
         $data=$r->validate(['code'=>'required|string|max:50|unique:spareparts','name'=>'required|string|max:255']);
         return $this->ok(Sparepart::create($data),'Sparepart created',201);

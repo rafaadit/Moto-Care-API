@@ -42,6 +42,7 @@ Route::prefix('v1')->group(function () {
             Route::get('invoices/{id}',[FinanceController::class,'show'])->whereNumber('id');
             Route::get('payments',[FinanceController::class,'payments']);
             Route::get('service-records',[FinanceController::class,'records']);
+            Route::post('notifications/read-all',[CustomerExtrasController::class,'readAll']);
             Route::get('notifications',[CustomerExtrasController::class,'notifications']);
             Route::patch('notifications/{id}/read',[CustomerExtrasController::class,'read'])->whereNumber('id');
             Route::get('maintenance-reminders',[CustomerExtrasController::class,'reminders']);

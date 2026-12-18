@@ -45,7 +45,7 @@ class AuthController extends ApiController
 
     private function profile(User $user): array
     {
-        return [...$user->only(['id','name','email','phone','gender','birth_date','avatar','status','managed_branch_id']), 'roles'=>$user->getRoleNames()->values()->all(),'managed_branch'=>$user->managedBranch];
+        return [...$user->only(['id','name','email','phone','gender','birth_date','avatar','status','managed_branch_id','default_branch_id','created_at']), 'roles'=>$user->getRoleNames()->values()->all(),'managed_branch'=>$user->managedBranch];
     }
 
     public function me(Request $r) { return $this->ok($this->profile($r->user())); }
@@ -53,7 +53,8 @@ class AuthController extends ApiController
     public function update(Request $r)
     {
         $user = $r->user();
-        $data = $r->validate(['name'=>'sometimes|required|string|max:150','phone'=>['sometimes','required','string','max:20',Rule::unique('users','phone')->ignore($user->id)],'gender'=>'nullable|in:male,female','birth_date'=>'nullable|date|before_or_equal:today','avatar'=>'nullable|url|max:2048']);
+        if ($r->has('email')) $r->merge(['email'=>strtolower(trim((string)$r->input('email')))]);
+        $data = $r->validate(['name'=>'sometimes|required|string|max:150','email'=>['sometimes','required','email','max:254',Rule::unique('users','email')->ignore($user->id)],'default_branch_id'=>['sometimes','nullable','integer',Rule::exists('branches','id')->where('status',true)->whereNull('deleted_at')],'phone'=>['sometimes','required','string','max:20',Rule::unique('users','phone')->ignore($user->id)],'gender'=>'nullable|in:male,female','birth_date'=>'nullable|date|before_or_equal:today','avatar'=>'nullable|url|max:2048']);
         $user->update($data);
         return $this->ok($this->profile($user));
     }

@@ -13,9 +13,9 @@ class CatalogController extends ApiController
 {
     public function branches(Request $r)
     {
-        return $this->ok(Branch::where('status',true)->when($r->user()->hasRole('branch-admin'),fn($q)=>$q->where('id',$r->user()->managed_branch_id))->when($r->filled('q'),fn($q)=>$q->where(fn($q)=>$q->where('name','like','%'.$r->q.'%')->orWhere('city','like','%'.$r->q.'%')))->orderBy('name')->paginate($this->perPage($r)));
+        return $this->ok(Branch::where('status',true)->withAvg('reviews','rating')->withCount('reviews')->when($r->user()->hasRole('branch-admin'),fn($q)=>$q->where('id',$r->user()->managed_branch_id))->when($r->filled('q'),fn($q)=>$q->where(fn($q)=>$q->where('name','like','%'.$r->q.'%')->orWhere('city','like','%'.$r->q.'%')))->orderBy('name')->paginate($this->perPage($r)));
     }
-    public function branch(Request $r,int $id) { $this->catalogBranch($r,$id); return $this->ok(Branch::where('status',true)->findOrFail($id)); }
+    public function branch(Request $r,int $id) { $this->catalogBranch($r,$id); return $this->ok(Branch::where('status',true)->withAvg('reviews','rating')->withCount('reviews')->findOrFail($id)); }
     private function catalogBranch(Request $r,int $id): void
     {
         if ($r->user()->hasRole('branch-admin')) $this->assertBranch($r->user(),$id);

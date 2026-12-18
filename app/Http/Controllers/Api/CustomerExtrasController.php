@@ -14,6 +14,10 @@ class CustomerExtrasController extends ApiController
         $n->update(['is_read'=>true,'read_at'=>now()]);
         return $this->ok($n);
     }
+    public function readAll(Request $r) {
+        $r->user()->customerNotifications()->where('is_read',false)->update(['is_read'=>true,'read_at'=>now()]);
+        return $this->ok(null,'Notifications marked as read.');
+    }
     public function review(Request $r,int $id,BookingRepository $repo) {
         $data=$r->validate(['rating'=>'required|integer|min:1|max:5','comment'=>'nullable|string|max:2000']);
         $review=DB::transaction(function() use($r,$id,$repo,$data) {

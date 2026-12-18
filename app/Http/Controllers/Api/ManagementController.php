@@ -245,9 +245,10 @@ class ManagementController extends ApiController
         abort_if($from>$to,422,'Invalid date range.');
         $bookings=$this->scopeBranch(Booking::query(),$r->user())->when(isset($data['branch_id']),fn($q)=>$q->where('branch_id',$data['branch_id']))->whereHas('bookingSlot',fn($q)=>$q->whereBetween('slot_date',[$from,$to]));
         $payments=Payment::where('status','success')->whereBetween('paid_at',[$from.' 00:00:00',$to.' 23:59:59'])->whereHas('invoice.booking',fn($q)=>$this->scopeBranch($q,$r->user())->when(isset($data['branch_id']),fn($q)=>$q->where('branch_id',$data['branch_id'])));
+        $customers=$this->customersQuery($r)->when(isset($data['branch_id']),fn($q)=>$q->whereHas('vehicles',fn($v)=>$v->withTrashed()->whereHas('bookings',fn($b)=>$b->where('branch_id',$data['branch_id']))));
         $byStatus=(clone $bookings)->selectRaw('status, count(*) as total')->groupBy('status')->pluck('total','status');
         $byBranch=(clone $bookings)->selectRaw('branch_id, count(*) as total')->groupBy('branch_id')->get();
         return $this->ok(['from'=>$from,'to'=>$to,'total_bookings'=>(clone $bookings)->count(),'status_counts'=>$byStatus,'revenue'=>(string)$payments->sum('amount'),'bookings_by_branch'=>$byBranch,
-            'total_customers'=>$this->customersQuery($r)->count(),'mechanics'=>$this->scopeBranch(Mechanic::query(),$r->user())->where('is_active',true)->count()]);
+            'total_customers'=>$customers->count(),'mechanics'=>$this->scopeBranch(Mechanic::query(),$r->user())->when(isset($data['branch_id']),fn($q)=>$q->where('branch_id',$data['branch_id']))->where('is_active',true)->count()]);
     }
 }

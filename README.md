@@ -1,6 +1,6 @@
 # MotoCare API
 
-Single-brand, multi-branch motorcycle service management backend. Customer mobile app and Admin/Super Admin web are separate frontend clients and are not included.
+Single-brand, multi-branch motorcycle service management backend. The Expo customer app lives in the sibling `motocare-mobile` folder. The Admin/Super Admin dashboard is included at `/admin` and `/super-admin` and uses the same versioned API.
 
 ## Stack
 
@@ -27,7 +27,7 @@ php artisan migrate:status
 php artisan migrate
 php artisan db:seed
 php artisan motocare:create-super-admin
-php artisan serve
+php artisan serve --host=0.0.0.0 --port=8000
 ```
 
 Use the same existing APP_KEY if restoring the original environment. Never run `migrate:fresh`, `migrate:reset`, or `migrate:refresh` on the Supabase database: these commands can destroy data. If any migration fails, stop and inspect the error instead of forcing or resetting. Run migrations once from a trusted database connection. Keep `DB_SSLMODE=require` (for production, configure certificate verification when your deployment supports it).
@@ -138,3 +138,15 @@ The included automated suite uses SQLite in-memory (forced in phpunit.xml to pro
 
 Payment is a staff-verified payment record, not a live QRIS gateway or refund service. Email delivery, push/WhatsApp notifications, frontend reset page, provider integration, real concurrency/load testing, and live deployment are not completed. Current notifications are persisted in-app; maintenance reminder is a simple 6-month / 4,000-km estimate, not manufacturer-specific advice. Additional-work customer approval must be handled by staff before charging extra parts or applying adjustments; a separate digital approval workflow is a future extension. No real Supabase credentials or production deployment are included.
 
+
+## Web dashboard
+
+Open `/admin` or `/super-admin` on the Laravel server. Sign in using an existing staff account; the workspace selects the correct role automatically. The public HTML shell contains no operational data. Every data request uses Sanctum and the existing server-side branch authorization. Session tokens are kept in the current browser tab and revoked on logout.
+
+Admin menus cover bookings, assignment/rescheduling, service completion, invoices/payments, customers, vehicles, mechanics, booking slots, branch service prices, inventory and reports. Superadmins additionally manage branches, global service categories/services, spareparts and branch admin accounts. Configure a service **for a branch** and add future slots before customers can book it.
+
+The customer integration additionally supports `default_branch_id` and profile email updates, complete related data in bookings/invoices/service history, `POST /api/v1/notifications/read-all`, and browser CORS. The additive migration `2026_12_18_000001_add_default_branch_to_users` stores the default branch. Run normal `php artisan migrate` for new environments; existing records are preserved.
+
+Password reset links default to `APP_URL/reset-password`, served by Laravel. Configure `MAIL_*` for real email delivery; the log mailer only writes messages to the Laravel log. `MOTOCARE_RESET_URL` can override the destination. Configure `CORS_ALLOWED_ORIGINS` for a separately hosted mobile web client; local environments accept origins with bearer authentication, without cookies.
+
+See [the full project setup guide](docs/PROJECT_SETUP.md) for running both clients together.

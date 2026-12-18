@@ -50,6 +50,6 @@ class VehicleController extends ApiController
     }
     public function history(Request $r,int $id) {
         $v=$r->user()->vehicles()->withTrashed()->findOrFail($id);
-        return $this->ok($v->bookings()->whereHas('serviceRecord')->with(['branch','serviceRecord','bookingServices','invoice'])->latest()->paginate($this->perPage($r)));
+        return $this->ok($v->bookings()->whereHas('serviceRecord')->with(['branch','mechanic','serviceRecord.mechanic','bookingServices','invoice.items'])->latest()->paginate($this->perPage($r)));
     }
 }

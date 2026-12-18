@@ -12,8 +12,8 @@ class BookingController extends ApiController
     public function __construct(private BookingRepository $repository, private BookingService $bookings) {}
     private function find(Request $r,int $id): Booking { return $this->repository->visible($r->user())->findOrFail($id); }
     public function index(Request $r) {
-        $data=$r->validate(['status'=>'nullable|in:pending,confirmed,waiting,in_progress,completed,cancelled','branch_id'=>'nullable|integer']);
-        return $this->ok($this->repository->visible($r->user())->when(isset($data['status']),fn($q)=>$q->where('status',$data['status']))->when(isset($data['branch_id']),fn($q)=>$q->where('branch_id',$data['branch_id']))->with(['vehicle','branch','bookingSlot','mechanic','invoice'])->latest()->paginate($this->perPage($r)));
+        $data=$r->validate(['status'=>'nullable|in:pending,confirmed,waiting,in_progress,completed,cancelled','branch_id'=>'nullable|integer','from'=>'nullable|date_format:Y-m-d','to'=>'nullable|date_format:Y-m-d|after_or_equal:from']);
+        return $this->ok($this->repository->visible($r->user())->when(isset($data['status']),fn($q)=>$q->where('status',$data['status']))->when(isset($data['branch_id']),fn($q)=>$q->where('branch_id',$data['branch_id']))->when(isset($data['from']),fn($q)=>$q->whereHas('bookingSlot',fn($s)=>$s->where('slot_date','>=',$data['from'])))->when(isset($data['to']),fn($q)=>$q->whereHas('bookingSlot',fn($s)=>$s->where('slot_date','<=',$data['to'])))->with(['vehicle','branch','bookingSlot','mechanic','invoice','bookingServices','review'])->latest()->paginate($this->perPage($r)));
     }
     public function show(Request $r,int $id) {
         return $this->ok($this->find($r,$id)->load(['vehicle','branch','bookingSlot','mechanic','bookingServices','histories','serviceRecord.parts','invoice.items','invoice.payments','review']));

@@ -95,6 +95,7 @@ class MotoCareApiTest extends TestCase
         Sanctum::actingAs($this->customer);
         $this->getJson('/api/v1/vehicles/'.$this->vehicle->id.'/service-history')->assertOk()->assertJsonPath('data.total',1);
         $this->postJson('/api/v1/bookings/'.$id.'/review',['rating'=>5])->assertCreated();
+        $this->getJson('/api/v1/branches/'.$this->jakarta->id)->assertOk()->assertJsonPath('data.reviews_count',1);
         $this->postJson('/api/v1/bookings/'.$id.'/review',['rating'=>5])->assertConflict();
     }
 
@@ -127,5 +128,93 @@ class MotoCareApiTest extends TestCase
         Sanctum::actingAs($this->admin);
         $this->postJson('/api/v1/admin/inventories/'.$inventory.'/adjust',['quantity_delta'=>5,'reason'=>'Receipts'])->assertOk()->assertJsonPath('data.stock',5);
         $this->postJson('/api/v1/admin/inventories/'.$inventory.'/adjust',['quantity_delta'=>-6,'reason'=>'Adjustment'])->assertConflict();
+    }
+
+    public function test_mobile_profile_and_default_branch_persist(): void
+    {
+        Sanctum::actingAs($this->customer);
+        $this->patchJson('/api/v1/auth/me', ['name'=>'Mobile Customer','email'=>'NEW@EXAMPLE.TEST','default_branch_id'=>$this->jakarta->id])
+            ->assertOk()->assertJsonPath('data.email','new@example.test')->assertJsonPath('data.default_branch_id',$this->jakarta->id)->assertJsonStructure(['data'=>['created_at','roles']]);
+        $this->getJson('/api/v1/auth/me')->assertJsonPath('data.default_branch_id',$this->jakarta->id);
+        $this->bogor->update(['status'=>false]);
+        $this->patchJson('/api/v1/auth/me',['default_branch_id'=>$this->bogor->id])->assertUnprocessable();
+        $this->patchJson('/api/v1/auth/me',['email'=>$this->admin->email])->assertUnprocessable();
+    }
+
+    public function test_read_all_notifications_only_updates_current_customer(): void
+    {
+        $this->customer->customerNotifications()->create(['title'=>'Own','message'=>'Own message']);
+        $other=User::factory()->create();
+        $notification=$other->customerNotifications()->create(['title'=>'Other','message'=>'Private']);
+        Sanctum::actingAs($this->customer);
+        $this->postJson('/api/v1/notifications/read-all')->assertOk();
+        $this->getJson('/api/v1/notifications')->assertJsonPath('data.data.0.is_read',true);
+        $this->assertFalse($notification->fresh()->is_read);
+    }
+
+    public function test_customer_reads_complete_booking_invoice_and_history_contracts(): void
+    {
+        $id=$this->createBooking();
+        $this->getJson('/api/v1/bookings')->assertJsonPath('data.data.0.booking_services.0.service_name','Ganti oli')->assertJsonPath('data.data.0.vehicle.id',$this->vehicle->id);
+        Sanctum::actingAs($this->admin);
+        foreach (['confirmed','waiting'] as $status) $this->patchJson('/api/v1/admin/bookings/'.$id.'/status',['status'=>$status])->assertOk();
+        $this->postJson('/api/v1/admin/bookings/'.$id.'/assign-mechanic',['mechanic_id'=>$this->mechanic->id])->assertOk();
+        $this->patchJson('/api/v1/admin/bookings/'.$id.'/status',['status'=>'in_progress'])->assertOk();
+        $invoice=$this->postJson('/api/v1/admin/bookings/'.$id.'/finish-service',['before_odometer'=>1000,'after_odometer'=>1002,'diagnosis'=>'Good'])->assertCreated()->json('data.invoice.id');
+        $this->postJson('/api/v1/admin/invoices/'.$invoice.'/payments',['payment_method'=>'cash','amount'=>25000,'reference_number'=>'PARTIAL'])->assertCreated()->assertJsonPath('data.status','unpaid');
+        Sanctum::actingAs($this->customer);
+        $this->getJson('/api/v1/bookings/'.$id)->assertJsonPath('data.status','in_progress')->assertJsonPath('data.invoice.id',$invoice);
+        $this->getJson('/api/v1/invoices')->assertJsonPath('data.data.0.booking.branch.name','JKT')->assertJsonPath('data.data.0.items.0.description','Ganti oli');
+        $this->getJson('/api/v1/invoices/'.$invoice)->assertJsonPath('data.booking.vehicle.id',$this->vehicle->id)->assertJsonPath('data.payments.0.reference_number','PARTIAL');
+        $this->getJson('/api/v1/service-records')->assertOk()->assertJsonPath('data.data.0.mechanic.name','Budi');
+        $this->getJson('/api/v1/payments')->assertJsonPath('data.data.0.invoice.invoice_number','INV-'.\App\Models\Booking::find($id)->booking_code);
+        $this->getJson('/api/v1/vehicles/'.$this->vehicle->id.'/service-history')->assertJsonPath('data.data.0.service_record.mechanic.name','Budi')->assertJsonPath('data.data.0.invoice.items.0.description','Ganti oli');
+        $this->postJson('/api/v1/admin/invoices/'.$invoice.'/payments',['payment_method'=>'cash','amount'=>50000,'reference_number'=>'FORGED'])->assertForbidden();
+        Sanctum::actingAs($this->admin);
+        $this->postJson('/api/v1/admin/invoices/'.$invoice.'/payments',['payment_method'=>'cash','amount'=>50000,'reference_number'=>'FINAL'])->assertCreated()->assertJsonPath('data.status','paid');
+        $this->assertDatabaseHas('bookings',['id'=>$id,'status'=>'completed']);
+    }
+
+    public function test_dashboards_enforce_roles_and_branch_scope(): void
+    {
+        $this->get('/admin')->assertOk()->assertSee('MotoCare');
+        $this->get('/super-admin')->assertOk();
+        $this->getJson('/api/v1/admin/dashboard')->assertUnauthorized();
+        $this->createBooking();
+        $from=now()->addDay()->toDateString();
+        Sanctum::actingAs($this->admin);
+        $this->getJson('/api/v1/admin/dashboard?from='.$from.'&to='.$from)->assertOk()->assertJsonPath('data.total_bookings',1);
+        $this->getJson('/api/v1/super-admin/dashboard')->assertForbidden();
+        $this->postJson('/api/v1/admin/branches',['name'=>'Forbidden'])->assertNotFound();
+        Sanctum::actingAs($this->otherAdmin);
+        $this->getJson('/api/v1/admin/dashboard?from='.$from.'&to='.$from.'&branch_id='.$this->jakarta->id)->assertOk()->assertJsonPath('data.total_bookings',0);
+        Sanctum::actingAs($this->super);
+        $this->getJson('/api/v1/super-admin/dashboard?from='.$from.'&to='.$from)->assertOk()->assertJsonPath('data.total_bookings',1);
+        $this->getJson('/api/v1/super-admin/bookings?from='.now()->addDays(2)->toDateString())->assertOk()->assertJsonPath('data.total',0);
+    }
+
+    public function test_superadmin_setup_is_visible_in_mobile_catalog(): void
+    {
+        Sanctum::actingAs($this->super);
+        $this->putJson('/api/v1/super-admin/branches/'.$this->bogor->id.'/services/'.$this->service->id,['price'=>90000,'duration_min'=>40,'is_active'=>true])->assertOk();
+        $this->postJson('/api/v1/super-admin/admins',['name'=>'New admin','email'=>'admin-new@example.test','phone'=>'081234567899','password'=>'secure-password','password_confirmation'=>'secure-password','managed_branch_id'=>$this->bogor->id])->assertCreated()->assertJsonPath('data.managed_branch.id',$this->bogor->id);
+        Sanctum::actingAs($this->customer);
+        $this->getJson('/api/v1/branches/'.$this->bogor->id.'/services')->assertOk()->assertJsonPath('data.data.0.price','90000.00')->assertJsonPath('data.data.0.duration_min',40);
+    }
+
+    public function test_password_reset_link_and_token_flow(): void
+    {
+        \Illuminate\Support\Facades\Notification::fake();
+        $this->postJson('/api/v1/auth/forgot-password',['email'=>$this->customer->email])->assertOk();
+        \Illuminate\Support\Facades\Notification::assertSentTo($this->customer,\Illuminate\Auth\Notifications\ResetPassword::class);
+        $token=\Illuminate\Support\Facades\Password::broker()->createToken($this->customer);
+        $this->get('/reset-password?token='.$token.'&email='.urlencode($this->customer->email))->assertOk()->assertSee('Konfirmasi password');
+        $this->postJson('/api/v1/auth/reset-password',['email'=>$this->customer->email,'token'=>$token,'password'=>'a-new-password','password_confirmation'=>'a-new-password'])->assertOk();
+        $this->postJson('/api/v1/auth/login',['email'=>$this->customer->email,'password'=>'a-new-password'])->assertOk();
+    }
+
+    public function test_mobile_browser_cors_preflight(): void
+    {
+        $this->withHeaders(['Origin'=>'http://localhost:8081','Access-Control-Request-Method'=>'POST','Access-Control-Request-Headers'=>'authorization,content-type'])->options('/api/v1/auth/login')->assertNoContent()->assertHeader('Access-Control-Allow-Origin','*');
     }
 }

@@ -171,3 +171,7 @@ Dashboard navigation and transport regression tests:
 ```sh
 node --test tests/Dashboard/*.test.cjs
 ```
+
+## Brand logo
+
+Dashboard/login and reset-password screens use the supplied logo at `public/brand/motocare-logo.png`; a light backing keeps the dark gear visible. The favicon is in `public/brand/favicon.png` and `public/favicon.ico`. The same original logo is bundled in the mobile repository under `assets/brand/logo.png`.

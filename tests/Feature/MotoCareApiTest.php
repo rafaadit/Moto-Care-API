@@ -257,7 +257,7 @@ class MotoCareApiTest extends TestCase
         config(['session.driver'=>'file']);
         \Illuminate\Support\Facades\DB::flushQueryLog();
         \Illuminate\Support\Facades\DB::enableQueryLog();
-        $this->get('/admin')->assertOk()->assertSee('dashboard/http.js');
+        $this->get('/admin')->assertOk()->assertSee('dashboard/http.js')->assertSee('dashboard/views.js')->assertSee('id="sync-status"', false);
         $this->get('/super-admin')->assertOk();
         $this->assertCount(0,\Illuminate\Support\Facades\DB::getQueryLog());
     }

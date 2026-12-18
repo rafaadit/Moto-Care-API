@@ -164,8 +164,10 @@ Then run `php artisan config:clear`. This keeps rate-limit counters and browser 
 
 The dashboard bootstrap uses `/api/v1/auth/me?include_branches=1` for staff branch labels. The overview requests `include_recent=1` on its role-specific dashboard endpoint, which returns the scoped aggregates and up to six recent bookings together. Leaving a section aborts its pending read request; canceled navigation is not shown as a backend connection error. Slow-server timeouts and unreachable-server errors are reported separately.
 
-Dashboard transport regression tests:
+Visited dashboard views retain their DOM, applied filters, draft inputs, pagination, and scroll position in a bounded in-memory cache (24 views per tab). Returning within 60 seconds reuses the view without a request; older views display immediately and refresh in the background. Unchanged responses keep the same table nodes. Manual refresh bypasses freshness without clearing the table. Successful writes invalidate cached views, and logout/session expiry clears all account data from memory. A full browser reload starts a new cache.
+
+Dashboard navigation and transport regression tests:
 
 ```sh
-node --test tests/Dashboard/http.test.cjs
+node --test tests/Dashboard/*.test.cjs
 ```

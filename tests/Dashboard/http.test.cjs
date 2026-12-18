@@ -35,3 +35,7 @@ test('the current rejected token does sign out',async()=>{
 test('completed requests release their navigation abort listener',async()=>{
  let inner;const navigation=new AbortController();const api=createClient({fetchImpl:async(_url,{signal})=>{inner=signal;return json([]);}});await api('/customers',{signal:navigation.signal});navigation.abort();assert.equal(inner.aborted,false);
 });
+
+test('HTTP failures preserve status so cached forbidden views can be removed',async()=>{
+ const api=createClient({fetchImpl:async()=>json(null,403)});await assert.rejects(api('/customers'),e=>e.status===403);
+});

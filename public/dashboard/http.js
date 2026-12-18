@@ -27,7 +27,11 @@
           if (token === getToken()) onUnauthorized();
           throw Error('Sesi berakhir. Silakan masuk kembali.');
         }
-        if (!res.ok || !result?.success) throw Error(Object.values(result?.errors ?? {}).flat().join('\n') || result?.message || `Permintaan gagal (${res.status}).`);
+        if (!res.ok || !result?.success) {
+          const error = Error(Object.values(result?.errors ?? {}).flat().join('\n') || result?.message || `Permintaan gagal (${res.status}).`);
+          error.status = res.status;
+          throw error;
+        }
         return result.data;
       } catch (error) {
         if (signal?.aborted) { const canceled = new Error('Request canceled'); canceled.name = 'AbortError'; throw canceled; }

@@ -14,11 +14,35 @@
   const paths = {overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',bookings:'M4 5h16v16H4z M8 2v6 M16 2v6 M4 11h16',customers:'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M17 4a4 4 0 0 1 0 8 M22 21v-2a4 4 0 0 0-3-4',vehicles:'M5 17a3 3 0 1 0 0 .1 M19 17a3 3 0 1 0 0 .1 M5 17l5-10 5 10H5 M10 7h5 M15 4h3l1 13',invoices:'M5 3h14v18l-3-2-4 2-4-2-3 2z M8 7h8 M8 11h8 M8 15h5',mechanics:'M14 6a5 5 0 0 0-6 6L2 18l4 4 6-6a5 5 0 0 0 6-6l-4 3-3-3z',inventories:'M3 7l9-5 9 5v12l-9 4-9-4z M3 7l9 5 9-5 M12 12v11',branches:'M3 21h18 M5 21V4h14v17 M9 8h2 M14 8h2 M9 12h2 M14 12h2 M10 21v-5h4v5',services:'M4 6h16 M4 12h16 M4 18h16 M8 3v6 M16 9v6 M10 15v6',reports:'M4 3v18h17 M8 16v-5 M13 16V6 M18 16v-8',admins:'M12 2l9 4v6c0 5-9 10-9 10S3 17 3 12V6z M8 12l3 3 5-6',logs:'M5 3h14v18H5z M8 7h8 M8 11h8 M8 15h5'};
   const icon = key => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[key] ?? paths.services}" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   let token = sessionStorage.getItem('motocare-ops-token');
-  let actor, prefix, section = 'overview', page = 1, rows = [], branches = [], renderId = 0, loadController;
+  let actor, prefix, section = 'overview', page = 1, rows = [], branches = [];
+  const sectionStates = new Map();
+  let activeView;
   let filters = {from:today(),to:today(),branch_id:'',q:'',status:''};
   const superAdmin = () => actor?.roles.includes('super-admin');
-  function clearSession(){ loadController?.abort(); token=null;actor=null;sessionStorage.removeItem('motocare-ops-token');$('#workspace').hidden=true;$('#login-view').hidden=false;$('#boot-message').hidden=true;$('#modal').close(); }
-  const api = window.MotoCareHttp.createClient({ getToken: () => token, onUnauthorized: clearSession });
+  function clearSession(){ pageLoader.clear();sectionStates.clear();activeView=null;rows=[];$('#content').replaceChildren();section='overview';page=1;filters={from:today(),to:today(),branch_id:'',q:'',status:''}; token=null;actor=null;sessionStorage.removeItem('motocare-ops-token');$('#workspace').hidden=true;$('#login-view').hidden=false;$('#boot-message').hidden=true;$('#modal').close(); }
+  const request = window.MotoCareHttp.createClient({ getToken: () => token, onUnauthorized: clearSession });
+  async function api(path, options={}) {
+    const result=await request(path,options);
+    if(options.method && options.method.toUpperCase()!=='GET')pageLoader.invalidate();
+    return result;
+  }
+  const pageLoader = window.MotoCareViews.createPageLoader({
+    render: data => renderView(data),
+    capture: view => { view.scrollY=window.scrollY;view.scrolls=[...$('#content').querySelectorAll('.table-wrap')].map(el=>({left:el.scrollLeft,top:el.scrollTop})); },
+    show: view => {
+      const samePage=activeView?.key===view.key;
+      const scroll=samePage?window.scrollY:view.scrollY,positions=samePage?activeView.scrolls:view.scrolls;
+      $('#content').replaceChildren(...view.nodes);rows=view.rows;activeView=view;
+      $('#content').querySelectorAll('.table-wrap').forEach((el,i)=>{el.scrollLeft=positions?.[i]?.left??0;el.scrollTop=positions?.[i]?.top??0;});
+      window.scrollTo({top:scroll,behavior:'instant'});
+    },
+    loading: () => { activeView=null;rows=[];$('#content').innerHTML='<div class="loading">Memuat data dari backend…</div>';window.scrollTo({top:0,behavior:'instant'}); },
+    busy: (value,retained) => { $('#content').setAttribute('aria-busy',String(value));$('#refresh').disabled=value;$('#sync-status').textContent=value?(retained?'Memperbarui data…':'Memuat data…'):''; },
+    error: (err,retained) => {
+      if(!retained){activeView=null;rows=[];$('#content').innerHTML='<div class="empty"><strong>Data belum dapat dimuat</strong><button class="secondary" data-action="reload">Coba lagi</button></div>';}
+      message(retained?'Data terakhir tetap ditampilkan. '+err.message:err.message);
+    },
+  });
   const endpoint = resource => prefix+'/'+resource;
   async function all(path, query={}){const out=[];for(let p=1;;p++){const r=await api(path,{query:{...query,page:p,per_page:100}});if(Array.isArray(r))return r;out.push(...r.data);if(r.current_page>=r.last_page)return out;}}
   const branchName = id => branches.find(b=>Number(b.id)===Number(id))?.name ?? `Cabang #${id}`;
@@ -64,10 +88,14 @@
   }
   function navigate(next){
     if(!['overview','reports',...Object.keys(definitions)].includes(next)||(!superAdmin()&&['branches','services','service-categories','spareparts','admins'].includes(next)))next='overview';
-    section=next;page=1;filters.q='';filters.status='';location.hash=next;document.body.classList.remove('menu-open');
+    sectionStates.set(section,{page,filters:{...filters},drafts:Object.fromEntries([...$('#filters').querySelectorAll('input,select')].map(el=>[el.name,el.value]))});
+    section=next;
+    const saved=sectionStates.get(next);
+    page=saved?.page??1;filters=saved?{...saved.filters}:{from:filters.from,to:filters.to,branch_id:superAdmin()?'':String(actor.managed_branch_id),q:'',status:''};
+    location.hash=next;document.body.classList.remove('menu-open');
     document.querySelectorAll('[data-section]').forEach(b=>b.classList.toggle('active',b.dataset.section===section));
     const def=definitions[section];$('#breadcrumb-title').textContent=def?.title??(section==='reports'?'Laporan':'Ringkasan');$('#page-title').textContent=def?.title??(section==='reports'?'Laporan operasional':'Ringkasan operasional');$('#page-description').textContent=def?.description??'Lihat aktivitas bengkel dan perkembangan operasional Anda.';$('#page-eyebrow').textContent=section==='overview'?'WORKSHOP AT A GLANCE':section==='reports'?'INSIGHTS & REPORTS':'WORKSHOP MANAGEMENT';
-    drawFilters();load();
+    drawFilters();if(saved?.drafts)$('#filters').querySelectorAll('input,select').forEach(el=>{if(el.name in saved.drafts)el.value=saved.drafts[el.name];});load();
   }
   function drawFilters(){
     let out='';
@@ -82,30 +110,36 @@
   }
   function table(def,data,title,total){return `<section class="panel"><div class="panel-head"><h3>${esc(title??def.title)}</h3><small>${number(total??data.length)} data</small></div><div class="table-wrap"><table><thead><tr>${def.columns.map(c=>`<th scope="col">${esc(c)}</th>`).join('')}</tr></thead><tbody>${data.map(r=>`<tr>${def.cells(r).map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>${data.length?'':'<div class="empty"><strong>Belum ada data</strong>Data akan muncul setelah ada aktivitas atau ditambahkan oleh tim.</div>'}</div></section>`;}
   function pagination(r){return `<div class="pagination"><span class="total">${number(r.total)} data</span><button data-action="prev" ${r.current_page<=1?'disabled':''}>Sebelumnya</button><span>Halaman ${r.current_page} / ${r.last_page}</span><button data-action="next" ${r.current_page>=r.last_page?'disabled':''}>Berikutnya</button></div>`;}
-  async function load(){
-    loadController?.abort();
-    loadController=new AbortController();
-    const signal=loadController.signal;
-    const version=++renderId;message('');$('#content').setAttribute('aria-busy','true');$('#content').innerHTML='<div class="loading">Memuat data dari backend…</div>';
-    try {
-      if(['overview','reports'].includes(section)){
-        const stats=await api(endpoint('dashboard'),{query:{from:filters.from,to:filters.to,branch_id:filters.branch_id,include_recent:1},signal});
-        if(version!==renderId)return;rows=stats.recent_bookings;
+  function viewRequest(){
+    if(['overview','reports'].includes(section))return {path:endpoint('dashboard'),query:{from:filters.from,to:filters.to,branch_id:filters.branch_id,include_recent:1}};
+    const query={page,per_page:15};
+    if(['bookings','mechanics','booking-slots','inventories'].includes(section))query.branch_id=filters.branch_id;
+    if(section==='customers')query.q=filters.q;
+    if(section==='bookings')query.status=filters.status;
+    return {path:endpoint(section==='branch-services'?`branches/${filters.branch_id}/services`:section),query};
+  }
+  function viewKey(request){return JSON.stringify([actor.id,prefix,section,request.path,request.query]);}
+  function renderView(data){
+    let html,viewRows=[];
+    if(data===null){html='<div class="empty"><strong>Tambahkan cabang terlebih dahulu</strong>Setelah cabang tersedia, Anda dapat mengatur layanan.</div>';}
+    else if(['overview','reports'].includes(section)){
+      const stats=data;viewRows=stats.recent_bookings;
         const counts=stats.status_counts, bars=['pending','confirmed','waiting','in_progress','completed','cancelled'].map(s=>`<div class="bar-row"><span>${esc(statusNames[s])}</span><div class="bar-track"><div class="bar-fill" style="width:${stats.total_bookings?Number(counts[s]??0)/stats.total_bookings*100:0}%"></div></div><b>${number(counts[s]??0)}</b></div>`).join('');
-        $('#content').innerHTML=`<div class="stat-grid"><div class="stat-card"><div class="stat-name">Total booking <span class="stat-mark">▦</span></div><div class="stat-value">${number(stats.total_bookings)}</div><small>Dalam periode terpilih</small></div><div class="stat-card accent"><div class="stat-name">Pendapatan diterima <span class="stat-mark">Rp</span></div><div class="stat-value">${money(stats.revenue)}</div><small>Pembayaran berhasil dalam periode</small></div><div class="stat-card"><div class="stat-name">Pelanggan <span class="stat-mark">♧</span></div><div class="stat-value">${number(stats.total_customers)}</div><small>Total pelanggan dalam cakupan akses</small></div><div class="stat-card"><div class="stat-name">Mekanik aktif <span class="stat-mark">⚒</span></div><div class="stat-value">${number(stats.mechanics)}</div><small>Tim dalam cakupan cabang</small></div></div><div class="overview-grid"><section class="panel"><div class="panel-head"><h3>Status booking</h3><small>${esc(fmt(stats.from))} – ${esc(fmt(stats.to))}</small></div><div class="panel-body">${bars}</div></section>${section==='reports'?`<section class="panel"><div class="panel-head"><h3>Booking per cabang</h3></div><div class="panel-body">${stats.bookings_by_branch.length?stats.bookings_by_branch.map(b=>`<div class="bar-row"><span>${esc(branchName(b.branch_id))}</span><div class="bar-track"><div class="bar-fill" style="width:${stats.total_bookings?b.total/stats.total_bookings*100:0}%"></div></div><b>${number(b.total)}</b></div>`).join(''):'<p class="muted">Belum ada booking dalam periode ini.</p>'}</div></section>`:`<section class="scope-card"><div><span class="eyebrow">OPERASIONAL TERHUBUNG</span><h2>${esc(superAdmin()?'Satu jaringan. Satu workspace.':actor.managed_branch?.name)}</h2><p>Booking dari aplikasi pelanggan tersedia di sini. Perbarui status agar pelanggan mengetahui progres servisnya.</p></div><button class="secondary" data-action="goto-bookings">Kelola booking</button></section>`}</div>${table(definitions.bookings,rows,'Booking terbaru dalam periode',stats.total_bookings)}`;
-      }else{
-        const query={page,per_page:15};if(['bookings','mechanics','booking-slots','inventories'].includes(section))query.branch_id=filters.branch_id;if(section==='customers')query.q=filters.q;if(section==='bookings')query.status=filters.status;
-        if(section==='branch-services'&&!filters.branch_id){$('#content').innerHTML='<div class="empty"><strong>Tambahkan cabang terlebih dahulu</strong>Setelah cabang tersedia, Anda dapat mengatur layanan.</div>';return;}
-        const result=await api(endpoint(section==='branch-services'?`branches/${filters.branch_id}/services`:section),{query,signal});if(version!==renderId)return;rows=result.data;
-        $('#content').innerHTML=table(definitions[section],rows,undefined,result.total)+pagination(result);
-      }
-    }catch(e){if(e.name==='AbortError')return;if(version===renderId){$('#content').innerHTML='<div class="empty"><strong>Data belum dapat dimuat</strong><button class="secondary" data-action="reload">Coba lagi</button></div>';message(e.message);}}
-    finally{if(version===renderId)$('#content').setAttribute('aria-busy','false');}
+        html=`<div class="stat-grid"><div class="stat-card"><div class="stat-name">Total booking <span class="stat-mark">▦</span></div><div class="stat-value">${number(stats.total_bookings)}</div><small>Dalam periode terpilih</small></div><div class="stat-card accent"><div class="stat-name">Pendapatan diterima <span class="stat-mark">Rp</span></div><div class="stat-value">${money(stats.revenue)}</div><small>Pembayaran berhasil dalam periode</small></div><div class="stat-card"><div class="stat-name">Pelanggan <span class="stat-mark">♧</span></div><div class="stat-value">${number(stats.total_customers)}</div><small>Total pelanggan dalam cakupan akses</small></div><div class="stat-card"><div class="stat-name">Mekanik aktif <span class="stat-mark">⚒</span></div><div class="stat-value">${number(stats.mechanics)}</div><small>Tim dalam cakupan cabang</small></div></div><div class="overview-grid"><section class="panel"><div class="panel-head"><h3>Status booking</h3><small>${esc(fmt(stats.from))} – ${esc(fmt(stats.to))}</small></div><div class="panel-body">${bars}</div></section>${section==='reports'?`<section class="panel"><div class="panel-head"><h3>Booking per cabang</h3></div><div class="panel-body">${stats.bookings_by_branch.length?stats.bookings_by_branch.map(b=>`<div class="bar-row"><span>${esc(branchName(b.branch_id))}</span><div class="bar-track"><div class="bar-fill" style="width:${stats.total_bookings?b.total/stats.total_bookings*100:0}%"></div></div><b>${number(b.total)}</b></div>`).join(''):'<p class="muted">Belum ada booking dalam periode ini.</p>'}</div></section>`:`<section class="scope-card"><div><span class="eyebrow">OPERASIONAL TERHUBUNG</span><h2>${esc(superAdmin()?'Satu jaringan. Satu workspace.':actor.managed_branch?.name)}</h2><p>Booking dari aplikasi pelanggan tersedia di sini. Perbarui status agar pelanggan mengetahui progres servisnya.</p></div><button class="secondary" data-action="goto-bookings">Kelola booking</button></section>`}</div>${table(definitions.bookings,viewRows,'Booking terbaru dalam periode',stats.total_bookings)}`;
+    }else{viewRows=data.data;html=table(definitions[section],viewRows,undefined,data.total)+pagination(data);}
+    const container=document.createElement('div');container.innerHTML=html;
+    return {key:viewKey(viewRequest()),nodes:[...container.childNodes],rows:viewRows,scrollY:0};
+  }
+  function load(options={}){
+    message('');
+    const request=viewRequest(),key=viewKey(request);
+    const missingBranch=section==='branch-services'&&!filters.branch_id;
+    return pageLoader.load(key,signal=>missingBranch?Promise.resolve(null):api(request.path,{query:request.query,signal}),options);
   }
   function modal(title,body){$('#modal-title').textContent=title;$('#modal-body').innerHTML=body;if(!$('#modal').open)$('#modal').showModal();}
   function form(title,fields,save,label='Simpan perubahan'){
     modal(title,`<form id="editor"><div id="form-error" role="alert"></div><div class="form-grid">${fields}</div><div class="form-actions"><button type="button" class="secondary" data-action="close">Batal</button><button class="primary" type="submit">${esc(label)}</button></div></form>`);
-    $('#editor').addEventListener('submit',async e=>{e.preventDefault();const f=e.target,buttons=f.querySelectorAll('button');buttons.forEach(b=>b.disabled=true);$('#form-error').textContent='';try{const data=Object.fromEntries(new FormData(f));f.querySelectorAll('input[type=checkbox]').forEach(c=>data[c.name]=c.checked);await save(data);$('#modal').close();await load();message('Perubahan berhasil disimpan.',true);}catch(err){const box=$('#form-error');if(box){box.className='error';box.textContent=err.message;box.scrollIntoView({block:'nearest'});}}finally{buttons.forEach(b=>b.disabled=false);}});
+    $('#editor').addEventListener('submit',async e=>{e.preventDefault();const f=e.target,buttons=f.querySelectorAll('button');buttons.forEach(b=>b.disabled=true);$('#form-error').textContent='';try{const data=Object.fromEntries(new FormData(f));f.querySelectorAll('input[type=checkbox]').forEach(c=>data[c.name]=c.checked);await save(data);$('#modal').close();const refreshed=await load({force:true});if(refreshed)message('Perubahan berhasil disimpan.',true);}catch(err){const box=$('#form-error');if(box){box.className='error';box.textContent=err.message;box.scrollIntoView({block:'nearest'});}}finally{buttons.forEach(b=>b.disabled=false);}});
   }
   async function editor(r={}){
     const resource=section, editing=!!r.id, fields=[];
@@ -184,8 +218,8 @@
   }
   async function action(name,id){
     const r=rows.find(r=>String(r.id)===String(id));
-    if(name==='reload')return load();if(name==='goto-bookings')return navigate('bookings');if(name==='next'){page++;return load();}if(name==='prev'){page=Math.max(1,page-1);return load();}if(name==='close')return $('#modal').close();
-    if(name==='filter'){ $('#filters').querySelectorAll('input,select').forEach(el=>filters[el.name]=el.value);page=1;return load(); }
+    if(name==='reload')return load({force:true});if(name==='goto-bookings')return navigate('bookings');if(name==='next'){page++;return load();}if(name==='prev'){page=Math.max(1,page-1);return load();}if(name==='close')return $('#modal').close();
+    if(name==='filter'){ $('#filters').querySelectorAll('input,select').forEach(el=>filters[el.name]=el.value);page=1;return load({force:true}); }
     if(name==='create'){if(section==='branch-services')return configureBranchService();if(section==='inventories')return inventoryConfig();return editor();}
     if(name==='booking')return bookingDetail(id);if(name==='invoice')return invoiceDetail(id);if(name==='edit')return editor(r);if(name==='branch-service')return configureBranchService(r);if(name==='inventory-config')return inventoryConfig(r);
     if(name==='archive')return form('Arsipkan data',`<p class="wide">Arsipkan ${esc(r.name??r.slot_date?.slice(0,10)??r.id)}? Data dengan aktivitas berjalan dilindungi oleh backend.</p>`,async()=>{await api(endpoint(`${section}/${id}`),{method:'DELETE'});if(section==='branches')branches=await all(endpoint('branches'));},'Arsipkan');
@@ -194,7 +228,7 @@
   }
   $('#login-form').addEventListener('submit',async e=>{e.preventDefault();const button=e.target.querySelector('button');button.disabled=true;$('#login-error').textContent='';try{const body=Object.fromEntries(new FormData(e.target));const result=await api('/auth/login',{method:'POST',body:{...body,device_name:'MotoCare Operations'},auth:false});token=result.token;sessionStorage.setItem('motocare-ops-token',token);await enter();e.target.reset();}catch(err){$('#login-error').textContent=err.message;}finally{button.disabled=false;}});
   $('#logout').addEventListener('click',async()=>{const b=$('#logout');b.disabled=true;try{await api('/auth/logout',{method:'POST'});clearSession();}catch(e){message(e.message);}finally{b.disabled=false;}});
-  $('#refresh').addEventListener('click',load);$('#modal-close').addEventListener('click',()=>$('#modal').close());$('#menu-toggle').addEventListener('click',()=>document.body.classList.toggle('menu-open'));
+  $('#refresh').addEventListener('click',()=>load({force:true}));$('#modal-close').addEventListener('click',()=>$('#modal').close());$('#menu-toggle').addEventListener('click',()=>document.body.classList.toggle('menu-open'));
   document.addEventListener('click',e=>{const nav=e.target.closest('[data-section]');if(nav){navigate(nav.dataset.section);return;}const target=e.target.closest('[data-action]');if(target){action(target.dataset.action,target.dataset.id).catch(e=>message(e.message));}});
   window.addEventListener('hashchange',()=>{const next=location.hash.slice(1);if(next!==section)navigate(next);});
   if(token)enter().catch(e=>{if(actor){$('#boot-message').hidden=true;$('#login-view').hidden=false;}else clearSession();$('#login-error').textContent=e.message;});else clearSession();

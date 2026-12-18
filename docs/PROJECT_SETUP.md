@@ -73,7 +73,7 @@ Run `php artisan config:clear` after changing them. The local server keeps rate-
 ```sh
 cd motocare-api
 php artisan test
-node --test tests/Dashboard/http.test.cjs
+node --test tests/Dashboard/*.test.cjs
 ```
 
 ```sh

@@ -98,9 +98,14 @@
     drawFilters();if(saved?.drafts)$('#filters').querySelectorAll('input,select').forEach(el=>{if(el.name in saved.drafts)el.value=saved.drafts[el.name];});load();
   }
   function drawFilters(){
+    const serviceBranches=branches.filter(b=>b.status);
+    if(section==='branch-services'){
+      if(!serviceBranches.some(b=>String(b.id)===filters.branch_id))filters.branch_id=String(serviceBranches[0]?.id??'');
+      if(!serviceBranches.length){$('#filters').innerHTML='';return;}
+    }
     let out='';
     if(['overview','reports'].includes(section))out+=inputField('from','Dari tanggal','date',filters.from,'required')+inputField('to','Sampai tanggal','date',filters.to,'required');
-    if((superAdmin()&&['overview','reports','bookings','mechanics','booking-slots','inventories'].includes(section))||section==='branch-services')out+=`<label>Cabang<select name="branch_id">${section==='branch-services'?'':'<option value="">Seluruh cabang</option>'}${opts(branches,filters.branch_id)}</select></label>`;
+    if((superAdmin()&&['overview','reports','bookings','mechanics','booking-slots','inventories'].includes(section))||section==='branch-services')out+=`<label>Cabang<select name="branch_id">${section==='branch-services'?'':'<option value="">Seluruh cabang</option>'}${opts(section==='branch-services'?serviceBranches:branches,filters.branch_id)}</select></label>`;
     if(section==='bookings')out+=`<label>Status<select name="status"><option value="">Semua status</option>${['pending','confirmed','waiting','in_progress','completed','cancelled'].map(s=>`<option value="${s}" ${filters.status===s?'selected':''}>${statusNames[s]}</option>`).join('')}</select></label>`;
     if(section==='customers')out+=inputField('q','Cari pelanggan','search',filters.q,'placeholder="Nama pelanggan"');
     if(out)out+='<button class="secondary" data-action="filter">Terapkan</button>';
@@ -121,7 +126,7 @@
   function viewKey(request){return JSON.stringify([actor.id,prefix,section,request.path,request.query]);}
   function renderView(data){
     let html,viewRows=[];
-    if(data===null){html='<div class="empty"><strong>Tambahkan cabang terlebih dahulu</strong>Setelah cabang tersedia, Anda dapat mengatur layanan.</div>';}
+    if(data===null){html='<div class="empty"><strong>Belum ada cabang aktif</strong>'+(superAdmin()?'Tambahkan atau aktifkan cabang sebelum mengatur layanan.<div class="action-row"><button class="primary" data-section="branches">Kelola cabang</button></div>':'Hubungi superadmin untuk mengaktifkan cabang Anda.')+'</div>';}
     else if(['overview','reports'].includes(section)){
       const stats=data;viewRows=stats.recent_bookings;
         const counts=stats.status_counts, bars=['pending','confirmed','waiting','in_progress','completed','cancelled'].map(s=>`<div class="bar-row"><span>${esc(statusNames[s])}</span><div class="bar-track"><div class="bar-fill" style="width:${stats.total_bookings?Number(counts[s]??0)/stats.total_bookings*100:0}%"></div></div><b>${number(counts[s]??0)}</b></div>`).join('');
@@ -147,7 +152,7 @@
     const check=(name,label)=>fields.push(`<label class="checkbox"><input type="checkbox" name="${name}" ${r[name]!==false?'checked':''}>${label}</label>`);
     const branch=()=>fields.push(selectField('branch_id','Cabang',branches,filters.branch_id));
     if(resource==='branches'){
-      field('code','Kode cabang');field('slug','Slug URL','text','required pattern="[a-zA-Z0-9_-]+"');field('name','Nama cabang');field('city','Kota');field('province','Provinsi');field('address','Alamat');field('phone','Telepon','tel','');field('email','Email','email','');field('opening_time','Jam buka','time');field('closing_time','Jam tutup','time');field('latitude','Latitude','number','step="any" min="-90" max="90"');field('longitude','Longitude','number','step="any" min="-180" max="180"');check('status','Cabang aktif');
+      field('code','Kode cabang','text','required maxlength="20" placeholder="Contoh: DPK01"');field('name','Nama cabang','text','required maxlength="255"');field('city','Kota');field('province','Provinsi');field('address','Alamat');field('phone','Telepon','tel','');field('email','Email','email','');fields.push(inputField('opening_time','Jam buka','time',r.opening_time?.slice(0,5)??'08:00','required'),inputField('closing_time','Jam tutup','time',r.closing_time?.slice(0,5)??'17:00','required'));field('latitude','Latitude','number','step="any" min="-90" max="90"');field('longitude','Longitude','number','step="any" min="-180" max="180"');check('status','Cabang aktif');
     }else if(resource==='mechanics'){
       if(superAdmin()&&!editing)branch();field('employee_code','Kode pegawai');field('name','Nama mekanik');field('phone','Telepon','tel','');field('specialization','Spesialisasi','text','');check('is_active','Mekanik aktif');
     }else if(resource==='booking-slots'){
@@ -165,13 +170,15 @@
     form((editing?'Edit ':'Tambah ')+({branches:'cabang',mechanics:'mekanik','booking-slots':'slot booking','service-categories':'kategori',services:'layanan',spareparts:'sparepart',admins:'admin'}[resource]??''),fields.join(''),async data=>{
       Object.keys(data).forEach(k=>{if(data[k]===''&&['email','phone','latitude','longitude'].includes(k))data[k]=null;});
       if(resource==='admins'&&!editing&&data.password!==data.password_confirmation)throw Error('Konfirmasi password tidak sama.');
-      await api(endpoint(resource)+(editing?'/'+r.id:''),{method:editing?'PATCH':'POST',body:data});
-      if(resource==='branches')branches=await all(endpoint('branches'));
+      const saved=await api(endpoint(resource)+(editing?'/'+r.id:''),{method:editing?'PATCH':'POST',body:data});
+      if(resource==='branches'){branches=branches.filter(b=>b.id!==saved.id);branches.push({id:saved.id,name:saved.name,status:saved.status});branches.sort((a,b)=>a.name.localeCompare(b.name,'id'));drawFilters();}
     },editing?'Simpan perubahan':'Tambah data');
   }
   async function configureBranchService(r){
-    const services=await all('/services');const b=filters.branch_id;
-    if(!b)throw Error('Pilih cabang terlebih dahulu.');
+    const b=filters.branch_id;
+    if(!b)throw Error('Tambahkan atau aktifkan cabang melalui menu Cabang terlebih dahulu.');
+    const services=await all('/services');
+    if(!services.length)throw Error('Belum ada layanan aktif. Tambahkan kategori dan layanan melalui menu Katalog layanan terlebih dahulu.');
     form('Atur layanan · '+branchName(b),selectField('service_id','Layanan',services,r?.service_id)+inputField('price','Harga cabang (Rp)','number',r?.price??'','required min="0" max="99999999" step="0.01"')+inputField('duration_min','Durasi (menit)','number',r?.duration_min??'','required min="1" max="1440"')+`<label class="checkbox"><input name="is_active" type="checkbox" ${r?.is_active!==false?'checked':''}>Tersedia untuk booking</label>`,async data=>{const {service_id,...body}=data;await api(endpoint(`branches/${b}/services/${service_id}`),{method:'PUT',body});});
   }
   async function inventoryConfig(r){
@@ -222,7 +229,7 @@
     if(name==='filter'){ $('#filters').querySelectorAll('input,select').forEach(el=>filters[el.name]=el.value);page=1;return load({force:true}); }
     if(name==='create'){if(section==='branch-services')return configureBranchService();if(section==='inventories')return inventoryConfig();return editor();}
     if(name==='booking')return bookingDetail(id);if(name==='invoice')return invoiceDetail(id);if(name==='edit')return editor(r);if(name==='branch-service')return configureBranchService(r);if(name==='inventory-config')return inventoryConfig(r);
-    if(name==='archive')return form('Arsipkan data',`<p class="wide">Arsipkan ${esc(r.name??r.slot_date?.slice(0,10)??r.id)}? Data dengan aktivitas berjalan dilindungi oleh backend.</p>`,async()=>{await api(endpoint(`${section}/${id}`),{method:'DELETE'});if(section==='branches')branches=await all(endpoint('branches'));},'Arsipkan');
+    if(name==='archive')return form('Arsipkan data',`<p class="wide">Arsipkan ${esc(r.name??r.slot_date?.slice(0,10)??r.id)}? Data dengan aktivitas berjalan dilindungi oleh backend.</p>`,async()=>{await api(endpoint(`${section}/${id}`),{method:'DELETE'});if(section==='branches'){branches=branches.filter(b=>String(b.id)!==String(id));drawFilters();}},'Arsipkan');
     if(name==='adjust')return form('Sesuaikan stok · '+r.sparepart?.name,`<div class="wide mini-note">Stok sekarang: ${number(r.stock)}. Gunakan angka positif untuk penambahan, negatif untuk pengurangan.</div>`+inputField('quantity_delta','Perubahan stok','number','','required min="-1000000" max="1000000" step="1"')+inputField('reason','Alasan perubahan','text','','required maxlength="255"'),async body=>{if(!Number(body.quantity_delta))throw Error('Perubahan stok tidak boleh nol.');await api(endpoint(`inventories/${id}/adjust`),{method:'POST',body});});
     if(name==='customer')return form(r.status?'Nonaktifkan pelanggan':'Aktifkan pelanggan',`<p class="wide">${esc(r.status?'Nonaktifkan':'Aktifkan')} akun ${esc(r.name)}?</p>`,async()=>{await api(endpoint(`customers/${id}`),{method:'PATCH',body:{status:!r.status}});},'Simpan status');
   }

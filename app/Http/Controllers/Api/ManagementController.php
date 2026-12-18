@@ -32,7 +32,7 @@ class ManagementController extends ApiController
         return match($resource) {
             'branches'=>[
                 'code'=>[$req,'string','max:20',Rule::unique('branches')->ignore($id)],
-                'slug'=>[$req,'alpha_dash','max:150',Rule::unique('branches')->ignore($id)],
+                'slug'=>[$edit?'sometimes|required':'nullable','alpha_dash','max:150',Rule::unique('branches')->ignore($id)],
                 'name'=>"$req|string|max:255",'address'=>"$req|string|max:2000",'city'=>"$req|string|max:100",'province'=>"$req|string|max:100",
                 'phone'=>'nullable|string|max:20','email'=>'nullable|email|max:254','latitude'=>'nullable|numeric|between:-90,90','longitude'=>'nullable|numeric|between:-180,180',
                 'opening_time'=>"$req|date_format:H:i",'closing_time'=>"$req|date_format:H:i",'status'=>'sometimes|boolean',
@@ -93,6 +93,10 @@ class ManagementController extends ApiController
     {
         $q=$this->query($r,$resource);
         $data=$r->validate($this->rules($resource));
+        if ($resource==='branches' && empty($data['slug'])) {
+            $base=Str::slug($data['name']) ?: 'cabang';
+            $data['slug']=Str::substr($base,0,141).'-'.Str::lower(Str::random(8));
+        }
         if (in_array($resource,['mechanics','booking-slots'],true)) {
             $branchId=$r->user()->hasRole('super-admin')?($data['branch_id']??0):$r->user()->managed_branch_id;
             abort_unless($branchId,422,'branch_id required.');

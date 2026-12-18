@@ -11013,7 +11013,9 @@
                     "type": "string"
                   },
                   "slug": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Optional on creation. If omitted or null, the backend generates a unique URL slug from the branch name. Updates retain the existing slug when omitted.",
+                    "nullable": true
                   },
                   "name": {
                     "type": "string"
@@ -11051,7 +11053,6 @@
                 },
                 "required": [
                   "code",
-                  "slug",
                   "name",
                   "address",
                   "city",

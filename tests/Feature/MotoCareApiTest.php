@@ -252,6 +252,74 @@ class MotoCareApiTest extends TestCase
         $this->getJson('/api/v1/auth/me?include_branches=1')->assertOk()->assertJsonMissingPath('data.branches');
     }
 
+    public function test_superadmin_can_create_a_branch_from_dashboard_form(): void
+    {
+        Sanctum::actingAs($this->super);
+        $data=['code'=>'DPK','slug'=>'motocare-depok','name'=>'MotoCare Depok','city'=>'Depok','province'=>'Jawa Barat','address'=>'Jl. Margonda 1','phone'=>null,'email'=>null,'opening_time'=>'08:00','closing_time'=>'17:00','latitude'=>null,'longitude'=>null,'status'=>true];
+        $response=$this->postJson('/api/v1/super-admin/branches',$data);
+        $response->assertCreated()->assertJsonPath('data.name','MotoCare Depok');
+        $id=$response->json('data.id');
+        $this->assertDatabaseHas('branches',['id'=>$id,'code'=>'DPK','slug'=>'motocare-depok']);
+        $this->assertDatabaseHas('activity_logs',['module'=>'branches','action'=>'create','branch_id'=>$id]);
+        $this->getJson('/api/v1/super-admin/branches')->assertOk()->assertJsonPath('data.data.0.id',$id);
+        Sanctum::actingAs($this->customer);
+        $this->getJson('/api/v1/branches/'.$id)->assertOk()->assertJsonPath('data.name','MotoCare Depok');
+    }
+
+    public function test_branch_creation_generates_slug_when_dashboard_does_not_send_one(): void
+    {
+        Sanctum::actingAs($this->super);
+        $data=['code'=>'DPK01','name'=>'MotoCare Depok','city'=>'Depok','province'=>'Jawa Barat','address'=>'Jl. Margonda 1','opening_time'=>'08:00','closing_time'=>'17:00','status'=>true];
+        $first=$this->postJson('/api/v1/super-admin/branches',$data)->assertCreated();
+        $this->assertMatchesRegularExpression('/^motocare-depok-[a-z0-9]{8}$/',$first->json('data.slug'));
+        $second=$this->postJson('/api/v1/super-admin/branches',[...$data,'code'=>'DPK02','slug'=>''])->assertCreated();
+        $this->assertNotEquals($first->json('data.slug'),$second->json('data.slug'));
+        $this->postJson('/api/v1/super-admin/branches',$data)->assertUnprocessable()->assertJsonValidationErrors('code');
+        $this->patchJson('/api/v1/super-admin/branches/'.$first->json('data.id'),['name'=>'MotoCare Depok Baru'])->assertOk()->assertJsonPath('data.slug',$first->json('data.slug'));
+    }
+
+    public function test_branch_creation_keeps_validation_and_role_protection(): void
+    {
+        $data=['code'=>'NEW','name'=>'New branch','city'=>'Depok','province'=>'Jawa Barat','address'=>'Alamat contoh','opening_time'=>'17:00','closing_time'=>'08:00'];
+        Sanctum::actingAs($this->super);
+        $this->postJson('/api/v1/super-admin/branches',$data)->assertUnprocessable();
+        $this->assertDatabaseMissing('branches',['code'=>'NEW']);
+        Sanctum::actingAs($this->admin);
+        $this->postJson('/api/v1/super-admin/branches',[...$data,'opening_time'=>'08:00','closing_time'=>'17:00'])->assertForbidden();
+    }
+
+    public function test_sample_branches_are_idempotent_and_preserve_edits_and_archives(): void
+    {
+        $this->seed(\Database\Seeders\SampleBranchSeeder::class);
+        $this->assertEquals(4,Branch::where('code','like','DEMO-%')->count());
+        $depok=Branch::where('code','DEMO-DPK')->firstOrFail();
+        $depok->update(['name'=>'Nama yang sudah diedit']);
+        $bogor=Branch::where('code','DEMO-BGR')->firstOrFail();
+        $bogor->delete();
+        $this->seed(\Database\Seeders\SampleBranchSeeder::class);
+        $this->assertEquals(4,Branch::withTrashed()->where('code','like','DEMO-%')->count());
+        $this->assertEquals('Nama yang sudah diedit',$depok->fresh()->name);
+        $this->assertSoftDeleted($bogor);
+        Sanctum::actingAs($this->customer);
+        $this->getJson('/api/v1/branches/'.$depok->id)->assertOk()->assertJsonPath('data.name','Nama yang sudah diedit');
+        $this->getJson('/api/v1/branches/'.$bogor->id)->assertNotFound();
+    }
+
+    public function test_sample_branch_services_are_visible_in_mobile_and_keep_custom_prices(): void
+    {
+        $this->seed(\Database\Seeders\SampleBranchServicesSeeder::class);
+        $branch=Branch::where('code','DEMO-DPK')->firstOrFail();
+        $item=BranchService::where('branch_id',$branch->id)->firstOrFail();
+        $item->update(['price'=>99000]);
+        $this->seed(\Database\Seeders\SampleBranchServicesSeeder::class);
+        $this->assertEquals(99000,$item->fresh()->price);
+        $this->assertEquals(3,BranchService::where('branch_id',$branch->id)->count());
+        Sanctum::actingAs($this->customer);
+        $this->getJson('/api/v1/branches/'.$branch->id.'/services')->assertOk()->assertJsonCount(3,'data.data');
+        Sanctum::actingAs($this->super);
+        $this->getJson('/api/v1/super-admin/branches/'.$branch->id.'/services')->assertOk()->assertJsonCount(3,'data.data');
+    }
+
     public function test_dashboard_shell_uses_local_sessions_without_database_queries(): void
     {
         config(['session.driver'=>'file']);

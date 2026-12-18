@@ -57,11 +57,23 @@ Create/activate a branch, service category and service, then configure that serv
 
 Branch authorization is enforced by the backend. Admins can only access their assigned active branch; superadmins manage global data. Payment gateway charges are not implemented: mobile displays the real staff-recorded payment state. Actual password-reset email delivery requires SMTP/mail configuration.
 
+## Local performance configuration
+
+When developing against the hosted database, keep these values in `motocare-api/.env`:
+
+```dotenv
+CACHE_STORE=file
+SESSION_DRIVER=file
+```
+
+Run `php artisan config:clear` after changing them. The local server keeps rate-limit and session housekeeping in files; application records remain in PostgreSQL. Use a shared store such as Redis for a deployment with multiple application servers.
+
 ## Checks
 
 ```sh
 cd motocare-api
 php artisan test
+node --test tests/Dashboard/http.test.cjs
 ```
 
 ```sh

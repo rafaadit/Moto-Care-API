@@ -162,7 +162,7 @@ class ManagementController extends ApiController
 
     private function customersQuery(Request $r)
     {
-        $q=User::role('customer');
+        $q=User::whereHas('roles',fn($q)=>$q->where('name','customer')->where('guard_name','web'));
         if (!$r->user()->hasRole('super-admin')) {
             $branch=$r->user()->managed_branch_id;
             $q->whereHas('vehicles',fn($v)=>$v->withTrashed()->whereHas('bookings',fn($b)=>$b->where('branch_id',$branch)));
@@ -240,15 +240,24 @@ class ManagementController extends ApiController
 
     public function dashboard(Request $r)
     {
-        $data=$r->validate(['from'=>'nullable|date_format:Y-m-d','to'=>'nullable|date_format:Y-m-d|after_or_equal:from','branch_id'=>'nullable|integer']);
+        $data=$r->validate(['from'=>'nullable|date_format:Y-m-d','to'=>'nullable|date_format:Y-m-d|after_or_equal:from','branch_id'=>'nullable|integer','include_recent'=>'sometimes|boolean']);
         $from=$data['from']??now()->toDateString(); $to=$data['to']??$from;
         abort_if($from>$to,422,'Invalid date range.');
         $bookings=$this->scopeBranch(Booking::query(),$r->user())->when(isset($data['branch_id']),fn($q)=>$q->where('branch_id',$data['branch_id']))->whereHas('bookingSlot',fn($q)=>$q->whereBetween('slot_date',[$from,$to]));
         $payments=Payment::where('status','success')->whereBetween('paid_at',[$from.' 00:00:00',$to.' 23:59:59'])->whereHas('invoice.booking',fn($q)=>$this->scopeBranch($q,$r->user())->when(isset($data['branch_id']),fn($q)=>$q->where('branch_id',$data['branch_id'])));
         $customers=$this->customersQuery($r)->when(isset($data['branch_id']),fn($q)=>$q->whereHas('vehicles',fn($v)=>$v->withTrashed()->whereHas('bookings',fn($b)=>$b->where('branch_id',$data['branch_id']))));
-        $byStatus=(clone $bookings)->selectRaw('status, count(*) as total')->groupBy('status')->pluck('total','status');
-        $byBranch=(clone $bookings)->selectRaw('branch_id, count(*) as total')->groupBy('branch_id')->get();
-        return $this->ok(['from'=>$from,'to'=>$to,'total_bookings'=>(clone $bookings)->count(),'status_counts'=>$byStatus,'revenue'=>(string)$payments->sum('amount'),'bookings_by_branch'=>$byBranch,
-            'total_customers'=>$customers->count(),'mechanics'=>$this->scopeBranch(Mechanic::query(),$r->user())->when(isset($data['branch_id']),fn($q)=>$q->where('branch_id',$data['branch_id']))->where('is_active',true)->count()]);
+        // One grouped query supplies all three booking summaries.
+        $groups=(clone $bookings)->selectRaw('branch_id, status, count(*) as total')->groupBy('branch_id','status')->get();
+        $byStatus=$groups->groupBy('status')->map(fn($rows)=>(int)$rows->sum('total'));
+        $byBranch=$groups->groupBy('branch_id')->map(fn($rows,$branch)=>['branch_id'=>(int)$branch,'total'=>(int)$rows->sum('total')])->values();
+        $result=['from'=>$from,'to'=>$to,'total_bookings'=>(int)$groups->sum('total'),'status_counts'=>$byStatus,'revenue'=>(string)$payments->sum('amount'),'bookings_by_branch'=>$byBranch,
+            'total_customers'=>$customers->count(),'mechanics'=>$this->scopeBranch(Mechanic::query(),$r->user())->when(isset($data['branch_id']),fn($q)=>$q->where('branch_id',$data['branch_id']))->where('is_active',true)->count()];
+        if ($r->boolean('include_recent')) {
+            $result['recent_bookings']=(clone $bookings)->select('id','booking_code','vehicle_id','branch_id','booking_slot_id','mechanic_id','status')->with([
+                'vehicle:id,series,model,plate_number', 'branch:id,name', 'bookingSlot:id,slot_date,start_time',
+                'mechanic:id,name', 'invoice:id,booking_id,status',
+            ])->latest('id')->limit(6)->get();
+        }
+        return $this->ok($result);
     }
 }

@@ -598,7 +598,17 @@
         ],
         "summary": "Current profile",
         "operationId": "get_auth_me",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "include_branches",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Include minimal branch labels for superadmin dashboard bootstrap. Ignored for other roles."
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -3858,6 +3868,15 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "name": "include_recent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Include up to six recent bookings within the same branch and date scope as the aggregates."
           }
         ],
         "security": [
@@ -3979,6 +3998,15 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "name": "include_recent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Include up to six recent bookings within the same branch and date scope as the aggregates."
           }
         ],
         "security": [
@@ -7768,6 +7796,15 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "name": "include_recent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Include up to six recent bookings within the same branch and date scope as the aggregates."
           }
         ],
         "security": [
@@ -7889,6 +7926,15 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "name": "include_recent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Include up to six recent bookings within the same branch and date scope as the aggregates."
           }
         ],
         "security": [

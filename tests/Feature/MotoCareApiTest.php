@@ -217,4 +217,48 @@ class MotoCareApiTest extends TestCase
     {
         $this->withHeaders(['Origin'=>'http://localhost:8081','Access-Control-Request-Method'=>'POST','Access-Control-Request-Headers'=>'authorization,content-type'])->options('/api/v1/auth/login')->assertNoContent()->assertHeader('Access-Control-Allow-Origin','*');
     }
+
+    public function test_dashboard_summary_and_recent_bookings_share_branch_and_date_scope(): void
+    {
+        $id=$this->createBooking();
+        $date=now()->addDay()->toDateString();
+        Sanctum::actingAs($this->super);
+        \Illuminate\Support\Facades\DB::enableQueryLog();
+        $this->getJson('/api/v1/super-admin/dashboard?from='.$date.'&to='.$date)
+            ->assertOk()->assertJsonPath('data.total_bookings',1)->assertJsonPath('data.status_counts.pending',1)
+            ->assertJsonPath('data.bookings_by_branch.0.branch_id',$this->jakarta->id)->assertJsonMissingPath('data.recent_bookings');
+        $queries=\Illuminate\Support\Facades\DB::getQueryLog();
+        $bookingQueries=array_filter($queries,function($q) {
+            preg_match('/\bfrom ["`]?([a-z_]+)/i',$q['query'],$match);
+            return ($match[1]??null)==='bookings';
+        });
+        $this->assertCount(1,$bookingQueries,'Booking aggregates must use one cloud query.');
+        $this->getJson('/api/v1/super-admin/dashboard?from='.$date.'&to='.$date.'&include_recent=1')
+            ->assertOk()->assertJsonPath('data.recent_bookings.0.id',$id)
+            ->assertJsonPath('data.recent_bookings.0.vehicle.plate_number','B1234TST')
+            ->assertJsonPath('data.recent_bookings.0.branch.name','JKT');
+        Sanctum::actingAs($this->otherAdmin);
+        $this->getJson('/api/v1/admin/dashboard?from='.$date.'&to='.$date.'&include_recent=1&branch_id='.$this->jakarta->id)
+            ->assertOk()->assertJsonPath('data.total_bookings',0)->assertJsonPath('data.recent_bookings',[]);
+    }
+
+    public function test_branch_bootstrap_is_only_available_to_superadmins(): void
+    {
+        Sanctum::actingAs($this->super);
+        $this->getJson('/api/v1/auth/me?include_branches=1')->assertOk()->assertJsonCount(2,'data.branches');
+        Sanctum::actingAs($this->admin);
+        $this->getJson('/api/v1/auth/me?include_branches=1')->assertOk()->assertJsonMissingPath('data.branches');
+        Sanctum::actingAs($this->customer);
+        $this->getJson('/api/v1/auth/me?include_branches=1')->assertOk()->assertJsonMissingPath('data.branches');
+    }
+
+    public function test_dashboard_shell_uses_local_sessions_without_database_queries(): void
+    {
+        config(['session.driver'=>'file']);
+        \Illuminate\Support\Facades\DB::flushQueryLog();
+        \Illuminate\Support\Facades\DB::enableQueryLog();
+        $this->get('/admin')->assertOk()->assertSee('dashboard/http.js');
+        $this->get('/super-admin')->assertOk();
+        $this->assertCount(0,\Illuminate\Support\Facades\DB::getQueryLog());
+    }
 }

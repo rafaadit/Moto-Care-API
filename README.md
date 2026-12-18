@@ -150,3 +150,22 @@ The customer integration additionally supports `default_branch_id` and profile e
 Password reset links default to `APP_URL/reset-password`, served by Laravel. Configure `MAIL_*` for real email delivery; the log mailer only writes messages to the Laravel log. `MOTOCARE_RESET_URL` can override the destination. Configure `CORS_ALLOWED_ORIGINS` for a separately hosted mobile web client; local environments accept origins with bearer authentication, without cookies.
 
 See [the full project setup guide](docs/PROJECT_SETUP.md) for running both clients together.
+
+## Local dashboard performance
+
+For development against hosted PostgreSQL, use file cache and sessions in your local `.env`:
+
+```dotenv
+CACHE_STORE=file
+SESSION_DRIVER=file
+```
+
+Then run `php artisan config:clear`. This keeps rate-limit counters and browser sessions on the local server instead of adding multiple cloud queries to every request. Rate limits and role checks remain enabled. Production with multiple application servers should use a shared cache/session store such as Redis.
+
+The dashboard bootstrap uses `/api/v1/auth/me?include_branches=1` for staff branch labels. The overview requests `include_recent=1` on its role-specific dashboard endpoint, which returns the scoped aggregates and up to six recent bookings together. Leaving a section aborts its pending read request; canceled navigation is not shown as a backend connection error. Slow-server timeouts and unreachable-server errors are reported separately.
+
+Dashboard transport regression tests:
+
+```sh
+node --test tests/Dashboard/http.test.cjs
+```

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Models\User;
+use App\Models\Branch;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -48,7 +49,15 @@ class AuthController extends ApiController
         return [...$user->only(['id','name','email','phone','gender','birth_date','avatar','status','managed_branch_id','default_branch_id','created_at']), 'roles'=>$user->getRoleNames()->values()->all(),'managed_branch'=>$user->managedBranch];
     }
 
-    public function me(Request $r) { return $this->ok($this->profile($r->user())); }
+    public function me(Request $r)
+    {
+        $user=$r->user();
+        $profile=$this->profile($user);
+        if ($r->boolean('include_branches') && $user->hasRole('super-admin')) {
+            $profile['branches']=Branch::select('id','name','status')->orderBy('name')->get();
+        }
+        return $this->ok($profile);
+    }
 
     public function update(Request $r)
     {

@@ -14,21 +14,11 @@
   const paths = {overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',bookings:'M4 5h16v16H4z M8 2v6 M16 2v6 M4 11h16',customers:'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M17 4a4 4 0 0 1 0 8 M22 21v-2a4 4 0 0 0-3-4',vehicles:'M5 17a3 3 0 1 0 0 .1 M19 17a3 3 0 1 0 0 .1 M5 17l5-10 5 10H5 M10 7h5 M15 4h3l1 13',invoices:'M5 3h14v18l-3-2-4 2-4-2-3 2z M8 7h8 M8 11h8 M8 15h5',mechanics:'M14 6a5 5 0 0 0-6 6L2 18l4 4 6-6a5 5 0 0 0 6-6l-4 3-3-3z',inventories:'M3 7l9-5 9 5v12l-9 4-9-4z M3 7l9 5 9-5 M12 12v11',branches:'M3 21h18 M5 21V4h14v17 M9 8h2 M14 8h2 M9 12h2 M14 12h2 M10 21v-5h4v5',services:'M4 6h16 M4 12h16 M4 18h16 M8 3v6 M16 9v6 M10 15v6',reports:'M4 3v18h17 M8 16v-5 M13 16V6 M18 16v-8',admins:'M12 2l9 4v6c0 5-9 10-9 10S3 17 3 12V6z M8 12l3 3 5-6',logs:'M5 3h14v18H5z M8 7h8 M8 11h8 M8 15h5'};
   const icon = key => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[key] ?? paths.services}" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   let token = sessionStorage.getItem('motocare-ops-token');
-  let actor, prefix, section = 'overview', page = 1, rows = [], branches = [], renderId = 0;
+  let actor, prefix, section = 'overview', page = 1, rows = [], branches = [], renderId = 0, loadController;
   let filters = {from:today(),to:today(),branch_id:'',q:'',status:''};
   const superAdmin = () => actor?.roles.includes('super-admin');
-  function clearSession(){ token=null;actor=null;sessionStorage.removeItem('motocare-ops-token');$('#workspace').hidden=true;$('#login-view').hidden=false;$('#boot-message').hidden=true;$('#modal').close(); }
-  async function api(path, {method='GET',body,query,auth=true}={}) {
-    const qs=new URLSearchParams();Object.entries(query??{}).forEach(([k,v])=>{if(v!==undefined&&v!=='')qs.set(k,String(v));});
-    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
-    try {
-      const res=await fetch('/api/v1'+path+(qs.size?'?'+qs:''),{method,headers:{Accept:'application/json','Content-Type':'application/json',...(auth&&token?{Authorization:'Bearer '+token}:{})},body:body===undefined?undefined:JSON.stringify(body),signal:controller.signal});
-      const result=await res.json().catch(()=>null);
-      if(res.status===401&&auth){clearSession();throw Error('Sesi berakhir. Silakan masuk kembali.');}
-      if(!res.ok||!result?.success)throw Error(Object.values(result?.errors??{}).flat().join('\n')||result?.message||`Permintaan gagal (${res.status}).`);
-      return result.data;
-    } catch(e){if(e.name==='AbortError'||e instanceof TypeError)throw Error('Koneksi ke backend gagal. Periksa jaringan lalu coba lagi.');throw e;} finally {clearTimeout(timer);}
-  }
+  function clearSession(){ loadController?.abort(); token=null;actor=null;sessionStorage.removeItem('motocare-ops-token');$('#workspace').hidden=true;$('#login-view').hidden=false;$('#boot-message').hidden=true;$('#modal').close(); }
+  const api = window.MotoCareHttp.createClient({ getToken: () => token, onUnauthorized: clearSession });
   const endpoint = resource => prefix+'/'+resource;
   async function all(path, query={}){const out=[];for(let p=1;;p++){const r=await api(path,{query:{...query,page:p,per_page:100}});if(Array.isArray(r))return r;out.push(...r.data);if(r.current_page>=r.last_page)return out;}}
   const branchName = id => branches.find(b=>Number(b.id)===Number(id))?.name ?? `Cabang #${id}`;
@@ -59,13 +49,13 @@
     $('#navigation').innerHTML=common.map(([s,t,i])=>`<button data-section="${s}">${icon(i)}${t}</button>`).join('')+(management.length?'<span class="nav-group">MANAJEMEN GLOBAL</span>':'')+management.map(([s,t,i])=>`<button data-section="${s}">${icon(i)}${t}</button>`).join('')+'<span class="nav-group">ANALITIK</span><button data-section="reports">'+icon('reports')+'Laporan</button><button data-section="activity-logs">'+icon('logs')+'Log aktivitas</button>';
   }
   async function enter(){
-    actor=await api('/auth/me');
+    actor=await api('/auth/me',{query:{include_branches:1}});
     if(!actor.roles.some(r=>['branch-admin','super-admin'].includes(r))) {
       await api('/auth/logout',{method:'POST'});clearSession();throw Error('Workspace ini untuk admin. Pelanggan menggunakan aplikasi MotoCare.');
     }
     prefix=superAdmin()?'/super-admin':'/admin';
     history.replaceState(null,'',prefix+location.hash);
-    branches=superAdmin()?await all(endpoint('branches')):[actor.managed_branch].filter(Boolean);
+    branches=superAdmin()?(actor.branches??[]):[actor.managed_branch].filter(Boolean);
     filters.branch_id=superAdmin()?'':String(actor.managed_branch_id);
     $('#login-view').hidden=true;$('#workspace').hidden=false;$('#boot-message').hidden=true;
     $('#user-name').textContent=actor.name;$('#role-label').textContent=superAdmin()?'Superadmin':'Admin cabang';
@@ -93,20 +83,23 @@
   function table(def,data,title,total){return `<section class="panel"><div class="panel-head"><h3>${esc(title??def.title)}</h3><small>${number(total??data.length)} data</small></div><div class="table-wrap"><table><thead><tr>${def.columns.map(c=>`<th scope="col">${esc(c)}</th>`).join('')}</tr></thead><tbody>${data.map(r=>`<tr>${def.cells(r).map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>${data.length?'':'<div class="empty"><strong>Belum ada data</strong>Data akan muncul setelah ada aktivitas atau ditambahkan oleh tim.</div>'}</div></section>`;}
   function pagination(r){return `<div class="pagination"><span class="total">${number(r.total)} data</span><button data-action="prev" ${r.current_page<=1?'disabled':''}>Sebelumnya</button><span>Halaman ${r.current_page} / ${r.last_page}</span><button data-action="next" ${r.current_page>=r.last_page?'disabled':''}>Berikutnya</button></div>`;}
   async function load(){
+    loadController?.abort();
+    loadController=new AbortController();
+    const signal=loadController.signal;
     const version=++renderId;message('');$('#content').setAttribute('aria-busy','true');$('#content').innerHTML='<div class="loading">Memuat data dari backend…</div>';
     try {
       if(['overview','reports'].includes(section)){
-        const [stats,bookings]=await Promise.all([api(endpoint('dashboard'),{query:{from:filters.from,to:filters.to,branch_id:filters.branch_id}}),api(endpoint('bookings'),{query:{per_page:6,branch_id:filters.branch_id,from:filters.from,to:filters.to}})]);
-        if(version!==renderId)return;rows=bookings.data;
+        const stats=await api(endpoint('dashboard'),{query:{from:filters.from,to:filters.to,branch_id:filters.branch_id,include_recent:1},signal});
+        if(version!==renderId)return;rows=stats.recent_bookings;
         const counts=stats.status_counts, bars=['pending','confirmed','waiting','in_progress','completed','cancelled'].map(s=>`<div class="bar-row"><span>${esc(statusNames[s])}</span><div class="bar-track"><div class="bar-fill" style="width:${stats.total_bookings?Number(counts[s]??0)/stats.total_bookings*100:0}%"></div></div><b>${number(counts[s]??0)}</b></div>`).join('');
-        $('#content').innerHTML=`<div class="stat-grid"><div class="stat-card"><div class="stat-name">Total booking <span class="stat-mark">▦</span></div><div class="stat-value">${number(stats.total_bookings)}</div><small>Dalam periode terpilih</small></div><div class="stat-card accent"><div class="stat-name">Pendapatan diterima <span class="stat-mark">Rp</span></div><div class="stat-value">${money(stats.revenue)}</div><small>Pembayaran berhasil dalam periode</small></div><div class="stat-card"><div class="stat-name">Pelanggan <span class="stat-mark">♧</span></div><div class="stat-value">${number(stats.total_customers)}</div><small>Total pelanggan dalam cakupan akses</small></div><div class="stat-card"><div class="stat-name">Mekanik aktif <span class="stat-mark">⚒</span></div><div class="stat-value">${number(stats.mechanics)}</div><small>Tim dalam cakupan cabang</small></div></div><div class="overview-grid"><section class="panel"><div class="panel-head"><h3>Status booking</h3><small>${esc(fmt(stats.from))} – ${esc(fmt(stats.to))}</small></div><div class="panel-body">${bars}</div></section>${section==='reports'?`<section class="panel"><div class="panel-head"><h3>Booking per cabang</h3></div><div class="panel-body">${stats.bookings_by_branch.length?stats.bookings_by_branch.map(b=>`<div class="bar-row"><span>${esc(branchName(b.branch_id))}</span><div class="bar-track"><div class="bar-fill" style="width:${stats.total_bookings?b.total/stats.total_bookings*100:0}%"></div></div><b>${number(b.total)}</b></div>`).join(''):'<p class="muted">Belum ada booking dalam periode ini.</p>'}</div></section>`:`<section class="scope-card"><div><span class="eyebrow">OPERASIONAL TERHUBUNG</span><h2>${esc(superAdmin()?'Satu jaringan. Satu workspace.':actor.managed_branch?.name)}</h2><p>Booking dari aplikasi pelanggan tersedia di sini. Perbarui status agar pelanggan mengetahui progres servisnya.</p></div><button class="secondary" data-action="goto-bookings">Kelola booking</button></section>`}</div>${table(definitions.bookings,rows,'Booking terbaru dalam periode',bookings.total)}`;
+        $('#content').innerHTML=`<div class="stat-grid"><div class="stat-card"><div class="stat-name">Total booking <span class="stat-mark">▦</span></div><div class="stat-value">${number(stats.total_bookings)}</div><small>Dalam periode terpilih</small></div><div class="stat-card accent"><div class="stat-name">Pendapatan diterima <span class="stat-mark">Rp</span></div><div class="stat-value">${money(stats.revenue)}</div><small>Pembayaran berhasil dalam periode</small></div><div class="stat-card"><div class="stat-name">Pelanggan <span class="stat-mark">♧</span></div><div class="stat-value">${number(stats.total_customers)}</div><small>Total pelanggan dalam cakupan akses</small></div><div class="stat-card"><div class="stat-name">Mekanik aktif <span class="stat-mark">⚒</span></div><div class="stat-value">${number(stats.mechanics)}</div><small>Tim dalam cakupan cabang</small></div></div><div class="overview-grid"><section class="panel"><div class="panel-head"><h3>Status booking</h3><small>${esc(fmt(stats.from))} – ${esc(fmt(stats.to))}</small></div><div class="panel-body">${bars}</div></section>${section==='reports'?`<section class="panel"><div class="panel-head"><h3>Booking per cabang</h3></div><div class="panel-body">${stats.bookings_by_branch.length?stats.bookings_by_branch.map(b=>`<div class="bar-row"><span>${esc(branchName(b.branch_id))}</span><div class="bar-track"><div class="bar-fill" style="width:${stats.total_bookings?b.total/stats.total_bookings*100:0}%"></div></div><b>${number(b.total)}</b></div>`).join(''):'<p class="muted">Belum ada booking dalam periode ini.</p>'}</div></section>`:`<section class="scope-card"><div><span class="eyebrow">OPERASIONAL TERHUBUNG</span><h2>${esc(superAdmin()?'Satu jaringan. Satu workspace.':actor.managed_branch?.name)}</h2><p>Booking dari aplikasi pelanggan tersedia di sini. Perbarui status agar pelanggan mengetahui progres servisnya.</p></div><button class="secondary" data-action="goto-bookings">Kelola booking</button></section>`}</div>${table(definitions.bookings,rows,'Booking terbaru dalam periode',stats.total_bookings)}`;
       }else{
         const query={page,per_page:15};if(['bookings','mechanics','booking-slots','inventories'].includes(section))query.branch_id=filters.branch_id;if(section==='customers')query.q=filters.q;if(section==='bookings')query.status=filters.status;
         if(section==='branch-services'&&!filters.branch_id){$('#content').innerHTML='<div class="empty"><strong>Tambahkan cabang terlebih dahulu</strong>Setelah cabang tersedia, Anda dapat mengatur layanan.</div>';return;}
-        const result=await api(endpoint(section==='branch-services'?`branches/${filters.branch_id}/services`:section),{query});if(version!==renderId)return;rows=result.data;
+        const result=await api(endpoint(section==='branch-services'?`branches/${filters.branch_id}/services`:section),{query,signal});if(version!==renderId)return;rows=result.data;
         $('#content').innerHTML=table(definitions[section],rows,undefined,result.total)+pagination(result);
       }
-    }catch(e){if(version===renderId){$('#content').innerHTML='<div class="empty"><strong>Data belum dapat dimuat</strong><button class="secondary" data-action="reload">Coba lagi</button></div>';message(e.message);}}
+    }catch(e){if(e.name==='AbortError')return;if(version===renderId){$('#content').innerHTML='<div class="empty"><strong>Data belum dapat dimuat</strong><button class="secondary" data-action="reload">Coba lagi</button></div>';message(e.message);}}
     finally{if(version===renderId)$('#content').setAttribute('aria-busy','false');}
   }
   function modal(title,body){$('#modal-title').textContent=title;$('#modal-body').innerHTML=body;if(!$('#modal').open)$('#modal').showModal();}
